@@ -225,6 +225,18 @@ cephadm --image quay.io/ceph/ceph:v17.2 bootstrap --mon-ip 10.251.252.182 --allo
 > - Write a copy of the client.admin administrative (privileged!) secret key to /etc/ceph/ceph.client.admin.keyring.
 > - Add the \_admin label to the bootstrap host. By default, any host with this label will (also) get a copy of /etc/ceph/ceph.conf and /etc/ceph/ceph.client.admin.keyring.
 
+如果遇到失败情况，可以再加两个参数： --skip-pull 用于直接使用本地已预置的镜像，避免校园网访问 quay.io 超时；--skip-monitoring-stack 用于跳过实验不需要的 Prometheus/Grafana 监控组件，加快初始化速度并节省内存。
+
+如：
+
+```bash
+cephadm --image quay.io/ceph/ceph:v17.2 bootstrap \
+  --mon-ip <主节点IP> \
+  --allow-overwrite \
+  --skip-pull \
+  --skip-monitoring-stack
+```
+
 集群启动完成后，我们需要再下载一个工具，以方便在正常环境下执行后续所有以 `ceph` 开头的命令：
 
 ```bash
@@ -272,6 +284,28 @@ ceph mgr services
 
 访问 `"dashboard"` 后面的网址，如果它仍为 `https` 开头，则需要手动改成 `http` 开头。
 
+如果这样还访问不到，可能是因为 `bootstrap` 完成后，Ceph Dashboard 默认通过 **HTTPS（8443 端口）** 提供服务，并采用自签名证书，浏览器直接访问容易被证书安全策略拦截（若直接将地址改为 `http://...:8443` 也会因协议不匹配而无法打开）。
+
+那么请在主节点执行以下命令，关闭 Dashboard 的 SSL 加密并将其切换到 **HTTP 8080 端口**：
+
+```bash
+# 关闭 SSL，绑定所有网卡并指定 8080 端口
+ceph config set mgr mgr/dashboard/ssl false
+ceph config set mgr mgr/dashboard/server_addr 0.0.0.0
+ceph config set mgr mgr/dashboard/server_port 8080
+
+# 重启 mgr 进程使配置生效（请勿通过反复 disable/enable 刷新，容易导致服务注册失败）
+ceph orch restart mgr
+```
+
+等待约 10–15 秒后，查看当前 Dashboard 访问地址并验证端口状态：
+
+```bash
+ceph mgr services
+```
+
+当输出中包含类似 "dashboard": "http://<主节点IP>:8080/" 的字段时，即可在本地电脑浏览器访问 http://<主节点IP>:8080/。
+
 现在，你应该可以正常访问 Dashboard 服务了。注意，用户名和密码是我们前面提到的 Bootstrap 命令输出的那堆信息中提到的。初次访问时，会强制要求你设置一个新的密码。
 
 ![](img/081143.png)
@@ -317,7 +351,7 @@ ceph orch host add *<newhost>* [*<ip>*] [*<label1> ...*]
 ceph orch host add ceph-24210001 10.251.253.174
 ```
 
-如果不放心是否已经添加进来其他机器，可以使用 `ceph orch host list` 查看：
+如果不放心是否已经添加进来其他机器，可以使用 `ceph orch host ls` 查看：
 
 ![](img/ceph-orch-host-list.png)
 
